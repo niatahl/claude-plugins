@@ -1,4 +1,4 @@
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, ThemeScene, ThemeSetArgs } from 'claude-code'
 
 import { bladeNoir } from './themes/blade-noir.js'
 import { machineCult } from './themes/machine-cult.js'
@@ -11,27 +11,48 @@ import type { Theme } from './themes/theme.js'
 const THEMES: readonly Theme[] = [neonDistrict, bladeNoir, neoTokyo, machineCult]
 const DEFAULT = neonDistrict.id
 const STORE_KEY = 'theme'
+const STATIC_KEY = 'static'
 const OFF = 'off'
 // /theme is Claude Code's own, so the switcher is /skin.
 const COMMAND = 'skin'
-const listing = (current: string): string =>
+
+// Static mode, for when system resources are precious: every scene already
+// has a reduced-motion rule that stops its animation and hides what only
+// makes sense moving, so static mode turns that rule on whatever the system
+// says, and the backdrop is drawn as a plain image rather than a live frame.
+const REDUCED = '@media (prefers-reduced-motion: reduce)'
+const still = (scene: string): string => scene.replace(REDUCED, '@media all')
+const STILL = new Map(THEMES.map(t => [t.id, still(t.scene)]))
+// The backdrop's scene name carries the mode, so the Backdrop hook reads it
+// from its own props and a toggle re-draws through $.theme.set.
+const STATIC_SUFFIX = '.static'
+
+const listing = (current: string, isStatic: boolean): string =>
   [
     'Themes:',
     ...THEMES.map(t => `${t.id === current ? '▸' : ' '} ${t.id}: ${t.blurb}`),
     `${current === OFF ? '▸' : ' '} off: the app's own look`,
     '',
-    `Switch with /${COMMAND} <name>.`,
+    `Static mode: ${isStatic ? 'on, no animation' : 'off'}.`,
+    '',
+    `Switch with /${COMMAND} <name>. Toggle static mode with /${COMMAND} static.`,
   ].join('\n')
 
-const apply = async ($: EngineInterface, t: Theme): Promise<void> => {
+const apply = async ($: EngineInterface, t: Theme, isStatic: boolean): Promise<void> => {
   const unpainted = t.problems.find(line => line.startsWith("Desktop won't paint"))
 
   if (unpainted !== undefined) {
     $.ui.toast(`${t.label}: ${unpainted}`)
   }
+  const { backdrop } = t.look
+  const stillScene: ThemeScene | undefined =
+    isStatic && backdrop !== undefined && 'scene' in backdrop && typeof backdrop.scene === 'string'
+      ? { scene: `${backdrop.scene}${STATIC_SUFFIX}`, glass: 'glass' in backdrop ? backdrop.glass : undefined }
+      : undefined
+  const look: ThemeSetArgs = stillScene === undefined ? t.look : { ...t.look, backdrop: stillScene }
   // Where no surface draws a look (the terminal, editors) this does nothing,
   // by design: no notice about it.
-  await $.theme.set(t.look)
+  await $.theme.set(look)
 }
 
 const chosen = async ($: EngineInterface): Promise<string> => {
@@ -42,19 +63,21 @@ const chosen = async ($: EngineInterface): Promise<string> => {
     : DEFAULT
 }
 
+const isStill = async ($: EngineInterface): Promise<boolean> => (await $.store.get(STATIC_KEY)) === true
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: COMMAND,
-      description: `Switch the look: ${THEMES.map(t => t.id).join(', ')} or off`,
-      argumentHint: '[name | off]',
+      description: `Switch the look: ${THEMES.map(t => t.id).join(', ')} or off; static toggles animation`,
+      argumentHint: '[name | off | static [on | off]]',
       immediate: true,
     })
     const id = await chosen($)
     const t = THEMES.find(one => one.id === id)
 
     if (t !== undefined) {
-      await apply($, t)
+      await apply($, t, await isStill($))
     }
 
     return next(e)
@@ -63,9 +86,27 @@ export const register: Register = on => {
   on('command.run', { command: COMMAND }, async ($, e) => {
     const ask = e.args.trim().toLowerCase()
     const current = await chosen($)
+    const isStatic = await isStill($)
 
     if (ask === '') {
-      return { text: listing(current) }
+      return { text: listing(current, isStatic) }
+    }
+
+    if (ask === 'static' || ask.startsWith('static ')) {
+      const word = ask.slice('static'.length).trim()
+
+      if (word !== '' && word !== 'on' && word !== 'off') {
+        return { text: `Static mode takes on or off, or nothing to toggle it.` }
+      }
+      const next = word === '' ? !isStatic : word === 'on'
+      await $.store.set(STATIC_KEY, next)
+      const t = THEMES.find(one => one.id === current)
+
+      if (t !== undefined) {
+        await apply($, t, next)
+      }
+
+      return { text: next ? 'Static mode on: the backdrop is drawn still.' : 'Static mode off: the backdrop moves again.' }
     }
 
     if (ask === OFF) {
@@ -77,24 +118,30 @@ export const register: Register = on => {
     const t = THEMES.find(one => one.id === ask || one.id.startsWith(ask) || one.label.toLowerCase() === ask)
 
     if (t === undefined) {
-      return { text: `No theme called "${ask}".\n\n${listing(current)}` }
+      return { text: `No theme called "${ask}".\n\n${listing(current, isStatic)}` }
     }
-    await apply($, t)
+    await apply($, t, isStatic)
     await $.store.set(STORE_KEY, t.id)
 
-    return { text: `Theme: ${t.label}.` }
+    return { text: `Theme: ${t.label}${isStatic ? ' (static)' : ''}.` }
   }).catch(($, e, next) =>
     next.called ? next(e) : { text: 'The theme could not be switched this time. Try again.' },
   )
 
   on('ui.render', { component: 'Backdrop' }, ($, e, next) => {
-    const t = THEMES.find(one => one.id === e.props.scene)
+    const isStatic = e.props.scene.endsWith(STATIC_SUFFIX)
+    const id = isStatic ? e.props.scene.slice(0, -STATIC_SUFFIX.length) : e.props.scene
+    const t = THEMES.find(one => one.id === id)
 
     if ((e.surface !== 'desktop' && e.surface !== 'mobile') || t === undefined) {
       return next(e)
     }
     const { Svg } = $.ui.resolve(e)
 
-    return <Svg source={t.scene} alt={`${t.label} backdrop`} isInteractive />
+    return isStatic ? (
+      <Svg source={STILL.get(t.id) ?? t.scene} alt={`${t.label} backdrop, still`} />
+    ) : (
+      <Svg source={t.scene} alt={`${t.label} backdrop`} isInteractive />
+    )
   })
 }

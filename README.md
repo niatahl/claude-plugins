@@ -18,8 +18,9 @@ A theme pack for the Claude desktop and mobile apps, with four looks and a `/ski
 - `/skin` lists the themes and marks the current one
 - `/skin <name>` switches straight away (a prefix works too, like `/skin neo`)
 - `/skin off` goes back to the app's own look
+- `/skin static` toggles static mode for every theme (`/skin static on` or `off` to set it): no animation, and the backdrop is drawn as a plain image, for when system resources are precious
 
-Your choice is remembered across sessions. All animation stops when your system asks for reduced motion. The terminal draws no backdrop or palette; the themes show in the desktop and mobile apps.
+Your choice of theme and static mode is remembered across sessions. All animation also stops when your system asks for reduced motion. The terminal draws no backdrop or palette; the themes show in the desktop and mobile apps.
 
 ## Install
 
@@ -50,6 +51,8 @@ then `/reload-plugins`, or start a new session.
 ## Adding a theme
 
 Write a file in `neon-district/hooks/themes/` that exports a `Theme` (see `theme.ts` and the existing themes), then add it to the `THEMES` list in `neon-district/hooks/register.tsx`.
+
+Every scene needs exactly one `@media (prefers-reduced-motion: reduce) { ... }` rule in its `<style>` that stops all animation (`* { animation: none !important }`) and hides anything that only makes sense moving. Static mode switches that same rule on, so a scene without it keeps moving in static mode.
 
 ### Scenes fit every screen
 
