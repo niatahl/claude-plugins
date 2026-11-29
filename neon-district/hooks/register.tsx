@@ -24,8 +24,9 @@ const REDUCED = '@media (prefers-reduced-motion: reduce)'
 const still = (scene: string): string => scene.replace(REDUCED, '@media all')
 const STILL = new Map(THEMES.map(t => [t.id, still(t.scene)]))
 // The backdrop's scene name carries the mode, so the Backdrop hook reads it
-// from its own props and a toggle re-draws through $.theme.set.
-const STATIC_SUFFIX = '.static'
+// from its own props and a toggle re-draws through $.theme.set. A scene name
+// takes only letters, digits, _ and - (up to 64), so no dot.
+const STATIC_SUFFIX = '--static'
 
 const listing = (current: string, isStatic: boolean): string =>
   [
@@ -99,12 +100,13 @@ export const register: Register = on => {
         return { text: `Static mode takes on or off, or nothing to toggle it.` }
       }
       const next = word === '' ? !isStatic : word === 'on'
-      await $.store.set(STATIC_KEY, next)
       const t = THEMES.find(one => one.id === current)
 
+      // Draw first, then remember: a switch that fails leaves the setting as it was.
       if (t !== undefined) {
         await apply($, t, next)
       }
+      await $.store.set(STATIC_KEY, next)
 
       return { text: next ? 'Static mode on: the backdrop is drawn still.' : 'Static mode off: the backdrop moves again.' }
     }
