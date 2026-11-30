@@ -66,6 +66,25 @@ const chosen = async ($: EngineInterface): Promise<string> => {
 
 const isStill = async ($: EngineInterface): Promise<boolean> => (await $.store.get(STATIC_KEY)) === true
 
+// The theme and static mode are global: $.store is one file for every session
+// of this install. A session reads it when it starts, and again on each prompt,
+// so a /skin in one window reaches windows already open on their next message.
+// `shown` is what this session drew ('' until it drew anything).
+let shown = ''
+const lookKey = (id: string, isStatic: boolean): string => `${id}|${isStatic}`
+
+const show = async ($: EngineInterface, id: string, isStatic: boolean): Promise<void> => {
+  const t = THEMES.find(one => one.id === id)
+
+  if (t !== undefined) {
+    await apply($, t, isStatic)
+  } else if (id === OFF && shown !== '' && !shown.startsWith(`${OFF}|`)) {
+    // Clear only a look this session drew, never one another plugin set.
+    await $.theme.clear()
+  }
+  shown = lookKey(id, isStatic)
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
@@ -74,15 +93,23 @@ export const register: Register = on => {
       argumentHint: '[name | off | static [on | off]]',
       immediate: true,
     })
-    const id = await chosen($)
-    const t = THEMES.find(one => one.id === id)
-
-    if (t !== undefined) {
-      await apply($, t, await isStill($))
-    }
+    await show($, await chosen($), await isStill($))
 
     return next(e)
   })
+
+  // Catch up with a /skin run in another window.
+  on('prompt.submit', async ($, e, next) => {
+    const id = await chosen($)
+    const isStatic = await isStill($)
+
+    if (lookKey(id, isStatic) !== shown) {
+      await show($, id, isStatic).catch(() => undefined)
+    }
+
+    return next(e)
+    // A theme must never stand between a person and their prompt.
+  }).catch(($, e, next) => next(e))
 
   on('command.run', { command: COMMAND }, async ($, e) => {
     const ask = e.args.trim().toLowerCase()
@@ -100,12 +127,9 @@ export const register: Register = on => {
         return { text: `Static mode takes on or off, or nothing to toggle it.` }
       }
       const next = word === '' ? !isStatic : word === 'on'
-      const t = THEMES.find(one => one.id === current)
 
       // Draw first, then remember: a switch that fails leaves the setting as it was.
-      if (t !== undefined) {
-        await apply($, t, next)
-      }
+      await show($, current, next)
       await $.store.set(STATIC_KEY, next)
 
       return { text: next ? 'Static mode on: the backdrop is drawn still.' : 'Static mode off: the backdrop moves again.' }
@@ -113,6 +137,7 @@ export const register: Register = on => {
 
     if (ask === OFF) {
       await $.theme.clear()
+      shown = lookKey(OFF, isStatic)
       await $.store.set(STORE_KEY, OFF)
 
       return { text: "Theme off: back to the app's own look." }
@@ -122,7 +147,7 @@ export const register: Register = on => {
     if (t === undefined) {
       return { text: `No theme called "${ask}".\n\n${listing(current, isStatic)}` }
     }
-    await apply($, t, isStatic)
+    await show($, t.id, isStatic)
     await $.store.set(STORE_KEY, t.id)
 
     return { text: `Theme: ${t.label}${isStatic ? ' (static)' : ''}.` }

@@ -20,7 +20,7 @@ A theme pack for the Claude desktop and mobile apps, with four looks and a `/ski
 - `/skin off` goes back to the app's own look
 - `/skin static` toggles static mode for every theme (`/skin static on` or `off` to set it): no animation, and the backdrop is drawn as a plain image, for when system resources are precious
 
-Your choice of theme and static mode is remembered across sessions. All animation also stops when your system asks for reduced motion. The terminal draws no backdrop or palette; the themes show in the desktop and mobile apps.
+Your choice of theme and static mode is global: it's remembered across sessions and projects, and a window that's already open picks up a change made in another on its next message. All animation also stops when your system asks for reduced motion. The terminal draws no backdrop or palette; the themes show in the desktop and mobile apps.
 
 ## Install
 
